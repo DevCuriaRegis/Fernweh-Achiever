@@ -1,0 +1,30 @@
+# Sections below are replacement keys in two existing ONE .conf.dist files.
+# Copy each file first, replace its corresponding keys and resolve all @...@.
+# Create log and data paths before starting the servers. Use private files.
+# Use local socket accounts with distinct secrets without delimiters.
+
+# realmd.conf
+[RealmdConf]
+LoginDatabaseInfo = ".;@SOCKET@;@AUTH_USER@;@AUTH_SECRET@;@AUTH_DB@"
+BindIP = "127.0.0.1"
+RealmServerPort = 13725
+LogsDir = "@LOG_DIR@"
+Patch.Enable = 0
+
+# mangosd.conf
+[MangosdConf]
+RealmID = 1
+LoginDatabaseInfo = ".;@SOCKET@;@AUTH_USER@;@AUTH_SECRET@;@AUTH_DB@"
+WorldDatabaseInfo = ".;@SOCKET@;@WORLD_USER@;@WORLD_SECRET@;@WORLD_DB@"
+CharacterDatabaseInfo = ".;@SOCKET@;@CHAR_USER@;@CHAR_SECRET@;@CHAR_DB@"
+BindIP = "127.0.0.1"
+WorldServerPort = 18086
+DataDir = "@DATA_DIR@"
+LogsDir = "@LOG_DIR@"
+MapUpdateThreads = 0
+PlayerCommands = 0
+Console.Enable = 0
+Ra.Enable = 0
+SOAP.Enabled = 0
+Eluna.Enabled = false
+# Append the contents of mangosd.conf.inc here.

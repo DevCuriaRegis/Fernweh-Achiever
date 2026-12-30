@@ -1,0 +1,25 @@
+https://github.com/mangosone/server
+00afcf6f36f669e07659d767eb02a62415690a47
+ e3156dcba0bfb6b199327529f7c032fedc359d44 dep (remotes/origin/H0zen-Deps_Cleanup-16-ge3156dc)
+ 092881ea8b220ee439370aae545edfcd7300d3b2 src/modules/Eluna (remotes/origin/fix/mop-addthreat-getschoolmask-10-g092881e)
+ 4d83b8a5355881e67762aba19a1e12d80f085557 src/modules/SD3 (4d83b8a)
+ 095bc797730669f228d5126f4627b7d2a2e13a8f src/realmd (heads/master)
+ d739aec5e9a172884bfc7f97de77b55d8dd06e9e win (heads/master)
+https://github.com/mangosone/database
+157610b7bf32d8174fc857778cb6ba188854becf
+ f2bdf4029ad1c50c86ab5c35258105c8c036c5e5 Realm (heads/master)
+
+Client base https://github.com/celguar/Achiever
+e59ed06c2542786279ef65fa5dea9f05f0a5fe82
+Client files and media verified against client/upstream.sha256.
+Definition source https://github.com/flekz-games/cmangos-achievements
+70efae53ed1766b6d29153cf3706c57b7d068fef
+Definition scripts verified against sql/inputs.sha256.
+
+Behavioral lineage only, not runtime dependencies
+CMaNGOS-TBC 91bab52341719d77361a073c6e04b2dcee46f9f6
+TBC-DB 02b0ab51c7c30644a3f46b9633e45832d8855192
+cmangos-modules f917cf5338d4eae191cb45fa6928db6941154670
+Curia Regis native integration f76bdfc07a52a11d04c8ffddac2460a610393498
+Client lineage IF6-R2, protocol IF5, locale revision key 16 (enGB)
+Target client Burning Crusade 2.4.3 build 8606, Interface 20400

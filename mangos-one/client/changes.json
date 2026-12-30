@@ -1,0 +1,1729 @@
+{
+  "Achiever.lua": {
+    "eol": "LF",
+    "edits": [
+      [
+        0,
+        1,
+        [
+          "-- StormForge client repair. The server owns definitions and character progress.\n",
+          "ACHIEVER_ADDON_NAME = \"Achiever\"\n",
+          "Achiever = CreateFrame(\"Frame\")\n",
+          "Achiever.version = \"0.0.2.0\"\n",
+          "Achiever.achievementFrameSummaryCategorySubscribers = {}\n",
+          "achieverDBpc = { achievements = {}, criteria = {} }\n"
+        ]
+      ],
+      [
+        2,
+        11,
+        [
+          "Achiever.db = achieverDB\n",
+          "Achiever.progress = {criteria={},achievements={}}\n",
+          "function Achiever:visible(id)\n",
+          "    local ac=self.db.achievements.data[id]\n",
+          "    if self.available and ac and bit.band(ac.flags,2)==0 then return ac end\n"
+        ]
+      ],
+      [
+        14,
+        372,
+        []
+      ],
+      [
+        391,
+        17,
+        [
+          "-- R1 saved standalone=\"disabled\" even on untouched profiles. Keep that\n",
+          "-- preference separate from the new, default-visible bottom shortcut.\n",
+          "local function bottomButtonVisible()\n",
+          "    return achieverDBpc.bottomButton ~= \"disabled\"\n"
+        ]
+      ],
+      [
+        410,
+        10,
+        [
+          "function Achiever:ShowButtonTooltip(button)\n",
+          "    local key = GetBindingKey(\"TOGGLEACHIEVEMENTS\")\n",
+          "    GameTooltip:SetOwner(button, \"ANCHOR_RIGHT\")\n",
+          "    GameTooltip:SetText(key and (\"Achievements (\" .. key .. \")\") or \"Achievements\", 1, .82, 0)\n",
+          "    if SHOW_NEWBIE_TIPS==\"1\" then\n",
+          "        GameTooltip:AddLine(NEWBIE_TOOLTIP_ACHIEVEMENT, 1, .82, 0, 1)\n",
+          "    end\n",
+          "    GameTooltip:AddLine(\"Left-click or type /ac to toggle achievements.\", 1, 1, 1)\n",
+          "    GameTooltip:Show()\n",
+          "end\n",
+          "\n",
+          "-- The stock 8606 row is a chain. Keep all links to Blizzard frames, including\n",
+          "-- Quest -> Talent, so no native frame ever depends on an AddOn frame.\n",
+          "local row, applied, ready\n",
+          "local function editable(f)\n",
+          "    return f and f:GetParent()==MainMenuBarArtFrame and not (f.IsProtected and f:IsProtected())\n",
+          "end\n",
+          "\n",
+          "local function near(a,b)\n",
+          "    return a and b and math.abs(a-b) < .01\n",
+          "end\n",
+          "\n",
+          "local function anchored(f, relative, edge, x, y)\n",
+          "    if not f or f:GetNumPoints()~=1 then return false end\n",
+          "    local p, r, rp, dx, dy = f:GetPoint(1)\n",
+          "    return p==\"BOTTOMLEFT\" and (r or f:GetParent())==relative\n",
+          "        and rp==edge and near(dx,x) and near(dy,y)\n",
+          "end\n",
+          "\n",
+          "local function nativeQuest()\n",
+          "    local q,t = QuestLogMicroButton,TalentMicroButton\n",
+          "    return anchored(q,t,\"BOTTOMLEFT\",0,0) or anchored(q,t,\"BOTTOMRIGHT\",-2,0)\n",
+          "        or anchored(q,t,\"BOTTOMRIGHT\",-3,0)\n",
+          "end\n",
+          "\n",
+          "local function ownsQuest()\n",
+          "    return applied and anchored(QuestLogMicroButton,TalentMicroButton,\"BOTTOMLEFT\",applied.quest,0)\n",
+          "end\n",
+          "\n",
+          "local function restoreRow()\n",
+          "    AchieverBottomButton:Hide()\n",
+          "    if not applied then return end\n",
+          "    -- SetPoint replaces the same single point. Never clear a native frame.\n",
+          "    if editable(row[4]) and ownsQuest() then row[4]:SetPoint(unpack(applied.original)) end\n",
+          "    if applied.scale~=1 and editable(row[1])\n",
+          "        and anchored(row[1],MainMenuBarArtFrame,\"BOTTOMLEFT\",552/applied.scale,2/applied.scale) then\n",
+          "        row[1]:SetPoint(\"BOTTOMLEFT\",MainMenuBarArtFrame,\"BOTTOMLEFT\",552,2)\n",
+          "    end\n",
+          "    for _,f in ipairs(row) do\n",
+          "        if applied.scale~=1 and editable(f) and near(f:GetScale(),applied.scale) then f:SetScale(1) end\n",
+          "    end\n",
+          "    applied = nil\n",
+          "end\n",
+          "\n",
+          "local function stockLayout()\n",
+          "    local bar = MainMenuBarArtFrame\n",
+          "    if not applied then\n",
+          "        row = {CharacterMicroButton,SpellbookMicroButton,TalentMicroButton,QuestLogMicroButton,\n",
+          "               SocialsMicroButton,LFGMicroButton,MainMenuMicroButton,HelpMicroButton}\n",
+          "    end\n",
+          "    local scale = applied and applied.scale or 1\n",
+          "    for i=1,8 do\n",
+          "        local f=row[i]\n",
+          "        if not editable(f)\n",
+          "            or not near(f:GetWidth(),29) or not near(f:GetHeight(),58)\n",
+          "            or not near(f:GetScale(),scale) then return false end\n",
+          "        if i==1 then\n",
+          "            if not anchored(f,bar,\"BOTTOMLEFT\",552/scale,2/scale) then return false end\n",
+          "        elseif i==4 then\n",
+          "            if not (nativeQuest() or ownsQuest()) then return false end\n",
+          "        elseif not anchored(f,row[i-1],\"BOTTOMRIGHT\",-3,0) then return false end\n",
+          "    end\n",
+          "    return true\n",
+          "end\n",
+          "\n",
+          "-- Use bar coordinates throughout. Resolution, window and UI scale changes\n",
+          "-- then move the entire row with its parent, without per-frame repositioning.\n",
+          "local function fitScale(talents)\n",
+          "    local bar = MainMenuBarArtFrame\n",
+          "    local left, unit = bar:GetLeft(), bar:GetEffectiveScale()\n",
+          "    if not left or not MainMenuBarPerformanceBarFrame or not CharacterBag3Slot then return end\n",
+          "    for _,f in ipairs({ActionBarUpButton,ActionBarDownButton,ActionButton12}) do\n",
+          "        local x = f:GetRight()\n",
+          "        if x and x*f:GetEffectiveScale()/unit-left>550 then return end\n",
+          "    end\n",
+          "    local limit = math.min(bar:GetWidth(),781) -- reserve the meter even when hidden\n",
+          "    for _,f in ipairs({MainMenuBarPerformanceBarFrame,CharacterBag3Slot,KeyRingButton}) do\n",
+          "        local x = f:GetLeft()\n",
+          "        if x then\n",
+          "            limit = math.min(limit,x*f:GetEffectiveScale()/unit-left)\n",
+          "        elseif f:IsShown() then\n",
+          "            return\n"
+        ]
+      ],
+      [
+        421,
+        0,
+        [
+          "    end\n",
+          "    -- 29 x 58, three units of shared border, two clear of the meter.\n",
+          "    local scale = math.min(1,(limit-552-2)/(29+(talents and 8 or 7)*26))\n",
+          "    if scale>=.95 then return scale end\n",
+          "end\n",
+          "\n",
+          "local function layout()\n",
+          "    local b,t,q = AchieverBottomButton,TalentMicroButton,QuestLogMicroButton\n",
+          "    if InCombatLockdown and InCombatLockdown() then\n",
+          "        Achiever.layoutPending = true\n",
+          "        -- Blizzard may have reclaimed the slot during UNIT_LEVEL.\n",
+          "        if not ownsQuest() then b:Hide() end\n",
+          "        return\n",
+          "    end\n",
+          "    Achiever.layoutPending = nil\n",
+          "    if not ready or not bottomButtonVisible() or not stockLayout() then return restoreRow() end\n",
+          "    local talents = t:IsShown()\n",
+          "    local scale = fitScale(talents)\n",
+          "    if not scale then return restoreRow() end\n",
+          "\n",
+          "    local previous = applied and applied.scale or 1\n",
+          "    local original = ownsQuest() and applied.original or {q:GetPoint(1)}\n",
+          "    local offset = talents and 26 or 0\n",
+          "    if math.abs(previous-scale)<.00001 then scale=previous end\n",
+          "    if previous~=scale then\n",
+          "        for _,f in ipairs(row) do f:SetScale(scale) end\n",
+          "        row[1]:SetPoint(\"BOTTOMLEFT\",MainMenuBarArtFrame,\"BOTTOMLEFT\",552/scale,2/scale)\n",
+          "    end\n",
+          "    if not applied or applied.quest~=offset+26 or previous~=scale then\n",
+          "        b:SetScale(scale)\n",
+          "        b:SetPoint(\"BOTTOMLEFT\",t,\"BOTTOMLEFT\",offset,0)\n",
+          "    end\n",
+          "    if not anchored(q,t,\"BOTTOMLEFT\",offset+26,0) then\n",
+          "        q:SetPoint(\"BOTTOMLEFT\",t,\"BOTTOMLEFT\",offset+26,0)\n",
+          "    end\n",
+          "    applied = {scale=scale, original=original, quest=offset+26}\n",
+          "    b:Show()\n",
+          "end\n",
+          "\n",
+          "-- Panel opens and closes only update our texture state.\n",
+          "function UpdateAchievementsButton()\n",
+          "    if AchievementFrame:IsShown() then\n",
+          "        AchieverBottomButton:SetButtonState(\"PUSHED\", 1)\n",
+          "    else\n",
+          "        AchieverBottomButton:SetButtonState(\"NORMAL\")\n"
+        ]
+      ],
+      [
+        424,
+        8,
+        [
+          "local function refresh()\n",
+          "    layout()\n",
+          "    if not Achiever.layoutPending then\n",
+          "        if achieverDBpc.buttonsmall==\"enabled\" then Achiever_Minimap:Show() else Achiever_Minimap:Hide() end\n"
+        ]
+      ],
+      [
+        433,
+        3,
+        [
+          "    UpdateAchievementsButton()\n",
+          "end\n"
+        ]
+      ],
+      [
+        437,
+        10,
+        [
+          "function Achiever:MicroMenuEvent(event)\n",
+          "    if event==\"PLAYER_ENTERING_WORLD\" then\n",
+          "        if not ready and hooksecurefunc and UpdateTalentButton then\n",
+          "            -- The native handler repositions Quest even on other units' level\n",
+          "            -- events. Observe its final layout without replacing any handler.\n",
+          "            hooksecurefunc(\"UpdateTalentButton\",function()\n",
+          "                if applied or bottomButtonVisible() then layout() end\n",
+          "            end)\n",
+          "            ready = true\n",
+          "        end\n",
+          "        refresh()\n",
+          "    elseif self.layoutPending then\n",
+          "        refresh()\n"
+        ]
+      ],
+      [
+        451,
+        16,
+        [
+          "    achieverDBpc.bottomButton = bottomButtonVisible() and \"disabled\" or \"enabled\"\n",
+          "    refresh()\n",
+          "    DEFAULT_CHAT_FRAME:AddMessage(\"Achiever bottom button \"..achieverDBpc.bottomButton)\n"
+        ]
+      ],
+      [
+        470,
+        9,
+        [
+          "    achieverDBpc.buttonsmall=achieverDBpc.buttonsmall==\"enabled\" and \"disabled\" or \"enabled\"\n",
+          "    refresh()\n",
+          "    DEFAULT_CHAT_FRAME:AddMessage(\"Achiever movable button \"..achieverDBpc.buttonsmall)\n"
+        ]
+      ]
+    ]
+  },
+  "Achiever.toc": {
+    "eol": "LF",
+    "edits": [
+      [
+        4,
+        1,
+        [
+          "## Version: 0.2-IF6-FW-ACH-002-R2-dev\n"
+        ]
+      ],
+      [
+        6,
+        1,
+        [
+          "## SavedVariables: achieverDB, achieverDBalliance, achieverDBhorde, achieverSyncCache\n"
+        ]
+      ],
+      [
+        12,
+        0,
+        [
+          "Target.lua\n",
+          "Protocol.lua\n",
+          "Origin.lua\n",
+          "Sync.lua\n"
+        ]
+      ],
+      [
+        18,
+        2,
+        []
+      ],
+      [
+        21,
+        1,
+        []
+      ]
+    ]
+  },
+  "Achiever.xml": {
+    "eol": "CRLF",
+    "edits": [
+      [
+        4,
+        2,
+        [
+          "    <Button name=\"Achiever_Minimap\" hidden=\"true\" movable=\"true\" parent=\"UIParent\" enableMouse=\"true\" toplevel=\"true\" frameStrata=\"LOW\">\n"
+        ]
+      ],
+      [
+        65,
+        9,
+        [
+          "    <Button name=\"AchieverBottomButton\" parent=\"MainMenuBarArtFrame\" inherits=\"MainMenuBarMicroButton\" enableMouse=\"true\" hidden=\"true\">\n"
+        ]
+      ],
+      [
+        76,
+        8,
+        [
+          "                this:RegisterForClicks(\"LeftButtonUp\", \"RightButtonUp\")\n",
+          "                this:RegisterEvent(\"PLAYER_ENTERING_WORLD\")\n",
+          "                this:RegisterEvent(\"PLAYER_REGEN_ENABLED\")\n",
+          "            </OnLoad>\n",
+          "            <OnEvent>\n",
+          "                Achiever:MicroMenuEvent(event)\n",
+          "            </OnEvent>\n",
+          "            <OnClick>\n",
+          "                if arg1 ~= \"RightButton\" and AchievementFrame:IsShown() then\n",
+          "                    HideUIPanel(AchievementFrame)\n",
+          "                else\n",
+          "                    AchievementFrame_ToggleAchievementFrame()\n",
+          "                end\n",
+          "            </OnClick>\n",
+          "            <OnEnter>\n",
+          "                Achiever:ShowButtonTooltip(this)\n",
+          "            </OnEnter>\n",
+          "            <OnLeave>\n",
+          "                if GameTooltip:IsOwned(this) then GameTooltip:Hide() end\n",
+          "            </OnLeave>\n",
+          "            <OnHide>\n",
+          "                if GameTooltip:IsOwned(this) then GameTooltip:Hide() end\n",
+          "            </OnHide>\n"
+        ]
+      ],
+      [
+        85,
+        0,
+        [
+          "        <NormalTexture file=\"Interface\\AddOns\\Achiever\\textures\\UI-MicroButton-Achievement-Up\"/>\n",
+          "        <PushedTexture file=\"Interface\\AddOns\\Achiever\\textures\\UI-MicroButton-Achievement-Down\"/>\n",
+          "        <DisabledTexture file=\"Interface\\AddOns\\Achiever\\textures\\UI-MicroButton-Achievement-Disabled\"/>\n",
+          "        <HighlightTexture file=\"Interface\\Buttons\\UI-MicroButton-Hilight\" alphaMode=\"ADD\"/>\n"
+        ]
+      ]
+    ]
+  },
+  "Bindings.xml": {
+    "eol": "LF",
+    "edits": [
+      [
+        1,
+        1,
+        [
+          "  <Binding runOnUp=\"false\" name=\"TOGGLEACHIEVEMENTS\" header=\"ACHIEVER\">\n"
+        ]
+      ]
+    ]
+  },
+  "api.lua": {
+    "eol": "LF",
+    "edits": [
+      [
+        42,
+        1,
+        [
+          "    local achievementCompletion = Achiever.progress.achievements[tonumber(id)]\n"
+        ]
+      ],
+      [
+        53,
+        1,
+        [
+          "    if not Achiever:visible(tonumber(id)) then return nil end\n",
+          "    local ref = Achiever.db.achievements.previousById[tonumber(id)]\n",
+          "    if Achiever:visible(ref) then return ref end\n",
+          "    return nil\n"
+        ]
+      ],
+      [
+        57,
+        1,
+        [
+          "    if not Achiever:visible(tonumber(id)) then return nil end\n",
+          "    local ref = Achiever.db.achievements.nextById[tonumber(id)]\n",
+          "    if Achiever:visible(ref) then return ref end\n",
+          "    return nil\n"
+        ]
+      ],
+      [
+        61,
+        1,
+        [
+          "    if not id or not Achiever:visible(id) then return false end\n"
+        ]
+      ],
+      [
+        68,
+        1,
+        [
+          "    if (Achiever.db.achievements.data[id].points == 0) then return false end\n"
+        ]
+      ],
+      [
+        82,
+        1,
+        [
+          "    return Achiever.db.categories.data[categotyId];\n"
+        ]
+      ],
+      [
+        86,
+        1,
+        [
+          "    return Achiever:visible(achievementId);\n"
+        ]
+      ],
+      [
+        90,
+        1,
+        [
+          "    return Achiever.progress.achievements[achievementId].date;\n"
+        ]
+      ],
+      [
+        116,
+        0,
+        [
+          "local lastList\n"
+        ]
+      ],
+      [
+        122,
+        5,
+        [
+          "        if category and type(index)==\"number\" and index>0 then\n",
+          "            if lastList and lastList.id==id and lastList.all==all and lastList.revision==Achiever.revision then\n",
+          "                ach = lastList.rows[index]\n",
+          "            else\n",
+          "                local achs = {}\n",
+          "                for _, aid in pairs(Achiever.db.achievements.byCategory[tonumber(id)] or {}) do\n",
+          "                    if IsAchievementVisible(aid, all) then\n",
+          "                        table.insert(achs, GetAchievement(aid))\n",
+          "                    end\n"
+        ]
+      ],
+      [
+        128,
+        16,
+        [
+          "                if index <= #achs then\n",
+          "                    table.sort(achs, function(a, b)\n",
+          "                        local completedA, completedB = IsAchievementCompleted(a.id), IsAchievementCompleted(b.id)\n",
+          "                        if (completedA and completedB) then return defaultAchievementOrderComparator(a, b) end\n",
+          "                        if (completedA) then return true end\n",
+          "                        if (completedB) then return false end\n",
+          "                        local previousA, previousB = GetPreviousID(a.id), GetPreviousID(b.id)\n",
+          "                        completedA = (previousA and IsAchievementCompleted(previousA)) or false\n",
+          "                        completedB = (previousB and IsAchievementCompleted(previousB)) or false\n",
+          "                        if (completedA and completedB) then return previousA < previousB end\n",
+          "                        if (completedA) then return true end\n",
+          "                        if (completedB) then return false end\n",
+          "                        return defaultAchievementOrderComparator(a, b)\n",
+          "                    end)\n",
+          "                    lastList = {id=id,all=all,revision=Achiever.revision,rows=achs}\n",
+          "                    ach = achs[index]\n",
+          "                end\n"
+        ]
+      ],
+      [
+        165,
+        1,
+        [
+          "    return nil, '', 0, false, nil, nil, nil, '', 0, 0, '', false, false, '', false\n"
+        ]
+      ],
+      [
+        171,
+        1,
+        [
+          "    for id, v in pairs(Achiever.db.categories.data) do\n"
+        ]
+      ],
+      [
+        182,
+        0,
+        [
+          "-- Exactly one hop. The referencing achievement owns the award and minimum.\n",
+          "local function ownerOf(id)\n",
+          "    local ac=Achiever:visible(id)\n",
+          "    if ac then return ac.refAchievement>0 and ac.refAchievement or ac.id end\n",
+          "end\n",
+          "local function criterionList(id)\n",
+          "    return Achiever.db.criteria.byAchievement[ownerOf(id)]\n",
+          "end\n",
+          "\n"
+        ]
+      ],
+      [
+        183,
+        2,
+        [
+          "    local value\n",
+          "    local criteriaIdList = criterionList(id)\n"
+        ]
+      ],
+      [
+        187,
+        1,
+        [
+          "            local cCriteria = Achiever.progress.criteria[v]\n"
+        ]
+      ],
+      [
+        189,
+        1,
+        [
+          "                value = (value or 0) + cCriteria.counter\n"
+        ]
+      ],
+      [
+        199,
+        2,
+        [
+          "    local rootStatCategoryIdList = Achiever.db.categories.byParent['1'];\n",
+          "    for i, v in pairs(rootStatCategoryIdList or {}) do\n"
+        ]
+      ],
+      [
+        202,
+        1,
+        [
+          "        local subStatCategoryIdList = Achiever.db.categories.byParent[tostring(v)];\n"
+        ]
+      ],
+      [
+        233,
+        1,
+        [
+          "    local category = Achiever.db.categories.data[tonumber(id)];\n"
+        ]
+      ],
+      [
+        235,
+        1,
+        [
+          "        local achievements = Achiever.db.achievements.byCategory[category.id]\n"
+        ]
+      ],
+      [
+        268,
+        1,
+        [
+          "\n"
+        ]
+      ],
+      [
+        271,
+        2,
+        [
+          "    for id, v in pairs(Achiever.db.achievements.data) do\n",
+          "        local achievement = Achiever.db.achievements.data[id];\n"
+        ]
+      ],
+      [
+        275,
+        0,
+        [
+          "            if IsAchievementCompleted(id) then completed = completed + 1 end\n"
+        ]
+      ],
+      [
+        287,
+        2,
+        [
+          "    for id, _ in pairs(Achiever.progress.achievements) do\n",
+          "        local ac = GetAchievement(id)\n",
+          "        if ac then points = points + ac.points end\n"
+        ]
+      ],
+      [
+        294,
+        1,
+        [
+          "    local achievement = Achiever:visible(achievementID)\n"
+        ]
+      ],
+      [
+        302,
+        5,
+        [
+          "    local ids = {}\n",
+          "    for id,r in pairs(Achiever.progress.achievements) do\n",
+          "        if GetAchievement(id) then\n",
+          "            local pos=1\n",
+          "            while ids[pos] do\n",
+          "                local other=GetAchievementCompletionTime(ids[pos])\n",
+          "                if r.date>other or (r.date==other and id>ids[pos]) then break end\n",
+          "                pos=pos+1\n",
+          "            end\n",
+          "            if pos<=5 then table.insert(ids,pos,id); ids[6]=nil end\n",
+          "        end\n"
+        ]
+      ],
+      [
+        308,
+        18,
+        [
+          "    return unpack(ids)\n"
+        ]
+      ],
+      [
+        344,
+        1,
+        [
+          "    -- local criteria = Achiever.db.criteria.data[]\n"
+        ]
+      ],
+      [
+        362,
+        1,
+        [
+          "function Achiever_GetGSC(money)\n"
+        ]
+      ],
+      [
+        371,
+        1,
+        [
+          "function Achiever_GetTextGSC(money, exact, dontUseColorCodes)\n"
+        ]
+      ],
+      [
+        385,
+        1,
+        [
+          "    local g, s, c = Achiever_GetGSC(money)\n"
+        ]
+      ],
+      [
+        424,
+        14,
+        [
+          "local function detail(id,criterionId)\n",
+          "    local c=Achiever.db.criteria.data[criterionId]\n",
+          "    if not c or (id and ownerOf(id)~=c.achievementId) then return \"\",0,nil,nil,0,\"\",0,nil,\"--\",nil end\n",
+          "    if not id and Achiever.db.achievements.data[c.achievementId] and not Achiever:visible(c.achievementId) then return \"\",0,nil,nil,0,\"\",0,nil,\"--\",nil end\n",
+          "    local ac=id and Achiever:visible(id)\n",
+          "    local p=Achiever.progress.criteria[criterionId]\n",
+          "    local q=p and p.counter\n",
+          "    local required=c.count\n",
+          "    local complete\n",
+          "    if c.type==8 and required==0 then required=1 end\n",
+          "    -- Only known threshold types: creature kills, level, completed achievement.\n",
+          "    if q~=nil and required>0 and (c.type==0 or c.type==5 or c.type==8) then\n",
+          "        complete=q>=required\n",
+          "    elseif not p and ac and Achiever.progress.achievements[id] and bit.band(ac.flags,9)==0 then\n",
+          "        local list=criterionList(id)\n",
+          "        complete=(list and #list>0 and (ac.count==0 or ac.count==#list)) or nil\n",
+          "    end\n",
+          "    local label=\"--\"\n",
+          "    if q~=nil then\n",
+          "        label=tostring(q)..\" / \"..required\n",
+          "        if bit.band(c.flags,32)~=0 then\n",
+          "            label=Achiever_GetTextGSC(q,true,false)..\" / \"..Achiever_GetTextGSC(required,true,false)\n"
+        ]
+      ],
+      [
+        440,
+        14,
+        [
+          "    if c.type==8 and not Achiever:visible(c.assetId) then\n",
+          "        return \"Unavailable detail\",c.type,nil,nil,required,\"\",0,nil,\"--\",criterionId\n"
+        ]
+      ],
+      [
+        455,
+        26,
+        [
+          "    return c.name,c.type,complete,q,required,UnitName(\"player\"),c.flags,c.assetId,label,criterionId\n"
+        ]
+      ],
+      [
+        483,
+        6,
+        [
+          "function GetAchievementCriteriaInfo(id,index)\n",
+          "    if not index then return detail(nil,id) end\n",
+          "    local list=criterionList(id)\n",
+          "    return detail(id,list and list[index])\n"
+        ]
+      ],
+      [
+        490,
+        16,
+        [
+          "function GetAchievementInfoFromCriteria(id)\n",
+          "    local c=Achiever.db.criteria.data[id]\n",
+          "    return GetAchievementInfo(c and c.achievementId)\n",
+          "end\n",
+          "function GetAchievementCriteriaInfoByID(id,criterionId)\n",
+          "    local c=Achiever.db.criteria.data[criterionId]\n",
+          "    if c and ownerOf(id)==c.achievementId then return detail(id,criterionId) end\n",
+          "end\n",
+          "function GetAchievementNumCriteria(id)\n",
+          "    local list=criterionList(id)\n",
+          "    return list and #list or 0\n"
+        ]
+      ]
+    ]
+  },
+  "myAchievementUI.lua": {
+    "eol": "LF",
+    "edits": [
+      [
+        234,
+        0,
+        [
+          "    Achiever:statusUI()\n",
+          "\tAchievementFrameCategories_GetCategoryList()\n",
+          "\tAchievementFrameCategories_Update()\n",
+          "\tSTAT_FUNCTIONS.lastCategory = nil\n"
+        ]
+      ],
+      [
+        235,
+        1,
+        [
+          "\tAchievementFrameHeaderPoints:SetText(Achiever.available and GetTotalAchievementPoints() or \"--\");\n"
+        ]
+      ],
+      [
+        377,
+        0,
+        [
+          "\t\tAchievementFrameCategories:UnregisterEvent(event)\n"
+        ]
+      ],
+      [
+        385,
+        3,
+        [
+          "\t\t\t\tAchievementFrameAchievements:SetPoint(\"TOPLEFT\", AchievementFrameCategories, \"TOPRIGHT\", 22, 0);\n",
+          "\t\t\t\tAchievementFrameStats:SetPoint(\"TOPLEFT\", AchievementFrameCategories, \"TOPRIGHT\", 22, 0);\n",
+          "\t\t\t\tAchievementFrameComparison:SetPoint(\"TOPLEFT\", AchievementFrameCategories, \"TOPRIGHT\", 22, 0)\n"
+        ]
+      ],
+      [
+        405,
+        3,
+        [
+          "\t\t\t\tAchievementFrameAchievements:SetPoint(\"TOPLEFT\", AchievementFrameCategories, \"TOPRIGHT\", 0, 0);\n",
+          "\t\t\t\tAchievementFrameStats:SetPoint(\"TOPLEFT\", AchievementFrameCategories, \"TOPRIGHT\", 0, 0);\n",
+          "\t\t\t\tAchievementFrameComparison:SetPoint(\"TOPLEFT\", AchievementFrameCategories, \"TOPRIGHT\", 0, 0)\n"
+        ]
+      ],
+      [
+        424,
+        1,
+        []
+      ],
+      [
+        433,
+        12,
+        []
+      ],
+      [
+        452,
+        25,
+        [
+          "    local root = (USE_FUNCTIONS==\"STAT_FUNCTIONS\" or USE_FUNCTIONS==\"COMPARISON_STAT_FUNCTIONS\") and 1 or -1\n",
+          "    local parents = Achiever.db.categories.byParent\n",
+          "    for _,id in ipairs(parents[tostring(root)] or {}) do\n",
+          "        if id ~= 1 then\n",
+          "            local children = parents[tostring(id)]\n",
+          "            local _,_,order = GetCategoryInfo(id)\n",
+          "            tinsert(ACHIEVEMENTUI_CATEGORIES,{id=id,order=order,parent=children and true,collapsed=children and true})\n",
+          "            for _,child in ipairs(children or {}) do\n",
+          "                local _,_,position = GetCategoryInfo(child)\n",
+          "                tinsert(ACHIEVEMENTUI_CATEGORIES,{id=child,parent=id,hidden=true,order=position})\n",
+          "            end\n",
+          "        end\n",
+          "    end\n"
+        ]
+      ],
+      [
+        608,
+        1,
+        [
+          "\t\tbutton.numCompletedText = Achiever.available and (numCompleted..\"/\"..numAchievements) or \"--\";\n"
+        ]
+      ],
+      [
+        615,
+        1,
+        [
+          "function Achiever_ShowStatusBar(self, min, max, value, text)\n"
+        ]
+      ],
+      [
+        651,
+        1,
+        [
+          "\tAchiever_ShowStatusBar(GameTooltip, 0, self.numAchievements, self.numCompleted, self.numCompletedText);\n"
+        ]
+      ],
+      [
+        846,
+        1,
+        [
+          "\tstatusBar:SetMinMaxValues(0, math.max(1,numAchievements));\n"
+        ]
+      ],
+      [
+        854,
+        1,
+        [
+          "\tstatusBar:SetMinMaxValues(0, math.max(1,numAchievements));\n"
+        ]
+      ],
+      [
+        912,
+        3,
+        []
+      ],
+      [
+        918,
+        1,
+        [
+          "\t\tlocal achievementID = ...;\n"
+        ]
+      ],
+      [
+        927,
+        1,
+        [
+          "\t\tAchievementFrameHeaderPoints:SetText(Achiever.available and GetTotalAchievementPoints() or \"--\");\n"
+        ]
+      ],
+      [
+        1339,
+        1,
+        []
+      ],
+      [
+        1367,
+        2,
+        [
+          "\t\tlocal ac=Achiever:visible(id)\n",
+          "        if ac and ac.refAchievement>0 and GetAchievementNumCriteria(id)==0 then\n",
+          "            description=description..\" (Detail unavailable)\"\n",
+          "        end\n",
+          "        button.description:SetText(description);\n",
+          "        button.hiddenDescription:SetText(description);\n"
+        ]
+      ],
+      [
+        1371,
+        0,
+        [
+          "\t\tbutton.icon.texture:SetTexture(nil)\n"
+        ]
+      ],
+      [
+        1374,
+        1,
+        []
+      ],
+      [
+        1627,
+        1,
+        [
+          "\tfor depth=1,64 do\n",
+          "\t\tif not GetPreviousAchievement(achievementID) then break end\n"
+        ]
+      ],
+      [
+        1652,
+        1,
+        [
+          "\tfor depth=1,64 do\n",
+          "\t\tif not GetPreviousAchievement(achievementID) then break end\n"
+        ]
+      ],
+      [
+        1668,
+        1,
+        []
+      ],
+      [
+        1790,
+        1,
+        [
+          "    local totalQuantity, unknownSum = 0, false;\n"
+        ]
+      ],
+      [
+        1796,
+        1,
+        [
+          "\t\t\tif quantity==nil then unknownSum=true else totalQuantity=totalQuantity+quantity end\n"
+        ]
+      ],
+      [
+        1817,
+        1,
+        [
+          "\t\tif ( criteriaType == CRITERIA_TYPE_ACHIEVEMENT and assetID and Achiever:visible(assetID) ) then\n"
+        ]
+      ],
+      [
+        1841,
+        1,
+        [
+          "\t\t\tmetaCriteria.id = acid;\n"
+        ]
+      ],
+      [
+        1846,
+        1,
+        []
+      ],
+      [
+        1893,
+        3,
+        [
+          "\t\t\tprogressBar:SetMinMaxValues(0, math.max(1,reqQuantity));\n",
+          "\t\t\tif (compressBars and unknownSum) or (not compressBars and quantity==nil) then\n",
+          "                progressBar.text:SetText(\"--\")\n",
+          "                progressBar:SetValue(0)\n",
+          "            elseif (compressBars) then\n",
+          "                progressBar.text:SetText(string.format(\"%s\", totalQuantity .. ' / ' .. reqQuantity));\n"
+        ]
+      ],
+      [
+        2029,
+        1,
+        []
+      ],
+      [
+        2140,
+        1,
+        [
+          "\t\t\tid, name, points, completed, month, day, year, description, flags, icon = GetAchievementInfo(category, index, true);\n"
+        ]
+      ],
+      [
+        2149,
+        0,
+        [
+          "\tif not id then button:Hide(); return end\n"
+        ]
+      ],
+      [
+        2182,
+        8,
+        [
+          "        if quantity~=nil then\n",
+          "            criteriaString, criteriaType, completed, quantityNumber, reqQuantity, charName, flags, assetID = GetAchievementCriteriaInfo(id, 1)\n",
+          "        end\n",
+          "    else\n",
+          "        criteriaString, criteriaType, completed, quantityNumber, reqQuantity, charName, flags, assetID, quantity = GetAchievementCriteriaInfo(category);\n"
+        ]
+      ],
+      [
+        2191,
+        1,
+        [
+          "\tif quantity==nil then\n"
+        ]
+      ],
+      [
+        2194,
+        2,
+        [
+          "\tif ( type(quantity)==\"number\" and flags and ( bit.band(flags, ACHIEVEMENT_CRITERIA_FLAG_MONEY_COUNTER) == ACHIEVEMENT_CRITERIA_FLAG_MONEY_COUNTER ) ) then\n",
+          "        quantity = Achiever_GetTextGSC(quantity, true, false)\n"
+        ]
+      ],
+      [
+        2289,
+        1,
+        [
+          "    local rows = {...}\n",
+          "    for _,candidate in ipairs(ACHIEVEMENTUI_DEFAULTSUMMARYACHIEVEMENTS) do\n",
+          "        if #rows>=ACHIEVEMENTUI_MAX_SUMMARY_ACHIEVEMENTS then break end\n",
+          "        local entry = Achiever:visible(candidate)\n",
+          "        if entry and not Achiever.progress.achievements[candidate] and bit.band(entry.flags,3)==0 then\n",
+          "            rows[#rows+1] = candidate\n",
+          "        end\n",
+          "    end\n"
+        ]
+      ],
+      [
+        2313,
+        2,
+        [
+          "        button.id = nil\n",
+          "        button.tooltipTitle, button.tooltip = nil, nil\n",
+          "        button.icon.texture:SetTexture(nil)\n",
+          "        achievementID = rows[i]\n",
+          "        if achievementID and Achiever:visible(achievementID) then\n"
+        ]
+      ],
+      [
+        2329,
+        1,
+        []
+      ],
+      [
+        2341,
+        49,
+        [
+          "            button:Show()\n",
+          "            if completed then\n",
+          "                button:Saturate()\n",
+          "            else\n",
+          "                button:Desaturate()\n",
+          "                button.tooltipTitle = SUMMARY_ACHIEVEMENT_INCOMPLETE\n",
+          "                button.tooltip = SUMMARY_ACHIEVEMENT_INCOMPLETE_TEXT\n",
+          "            end\n",
+          "        else\n",
+          "            button:Hide()\n",
+          "        end\n",
+          "    end\n",
+          "    if numAchievements==0 then\n",
+          "        AchievementFrameSummaryAchievementsEmptyText:SetText(Achiever.available and NO_COMPLETED_ACHIEVEMENTS or Achiever:hint())\n"
+        ]
+      ],
+      [
+        2398,
+        1,
+        [
+          "\tAchievementFrameSummaryCategoriesStatusBar:SetMinMaxValues(0, math.max(1,total));\n"
+        ]
+      ],
+      [
+        2400,
+        1,
+        [
+          "\tAchievementFrameSummaryCategoriesStatusBarText:SetText(Achiever.available and (completed..\"/\"..total) or \"--\");\n"
+        ]
+      ],
+      [
+        2489,
+        2,
+        [
+          "\tself.text:SetText(Achiever.available and string.format(\"%d/%d\", totalCompleted, totalAchievements) or \"--\");\n",
+          "\tself:SetMinMaxValues(0, math.max(1,totalAchievements));\n"
+        ]
+      ],
+      [
+        2492,
+        1,
+        []
+      ],
+      [
+        2498,
+        1,
+        []
+      ],
+      [
+        2502,
+        0,
+        [
+          "\tif not Achiever:visible(id) then return end\n"
+        ]
+      ],
+      [
+        2580,
+        1,
+        [
+          "\tfor attempt=1,128 do\n",
+          "\t\tif shown then break end\n"
+        ]
+      ],
+      [
+        2610,
+        1,
+        [
+          "\tfor attempt=1,128 do\n",
+          "\t\tif shown then break end\n"
+        ]
+      ],
+      [
+        2644,
+        1,
+        [
+          "\tfor attempt=1,128 do\n",
+          "\t\tif shown then break end\n"
+        ]
+      ],
+      [
+        2704,
+        0,
+        [
+          "\tif not id then return end\n"
+        ]
+      ],
+      [
+        2741,
+        1,
+        [
+          "\tfor attempt=1,128 do\n",
+          "\t\tif shown then break end\n"
+        ]
+      ],
+      [
+        2751,
+        1,
+        [
+          "\t\t\t\treturn\n"
+        ]
+      ],
+      [
+        2760,
+        1,
+        [
+          "\t\t\treturn\n"
+        ]
+      ],
+      [
+        2768,
+        1,
+        [
+          "\tfor attempt=1,128 do\n",
+          "\t\tif shown then break end\n"
+        ]
+      ],
+      [
+        2784,
+        1,
+        [
+          "\t\t\t\treturn\n"
+        ]
+      ],
+      [
+        2793,
+        1,
+        [
+          "\t\t\treturn\n"
+        ]
+      ],
+      [
+        2801,
+        2,
+        []
+      ],
+      [
+        3001,
+        1,
+        []
+      ],
+      [
+        3003,
+        1,
+        []
+      ]
+    ]
+  },
+  "myAchievementUI.xml": {
+    "eol": "LF",
+    "edits": [
+      [
+        2280,
+        1,
+        [
+          "\t\t\t\t<Texture name=\"$parentCategoriesBG\" file=\"Interface\\AddOns\\Achiever\\textures\\UI-Achievement-AchievementBackground\">\n"
+        ]
+      ],
+      [
+        3190,
+        1,
+        [
+          "\t\t\t\t\t\t\t\t<FontString name=\"$parentName\" text=\"PLAYER\" inherits=\"GameFontNormal\" justifyH=\"LEFT\">\n"
+        ]
+      ]
+    ]
+  },
+  "myAlertFrames.lua": {
+    "eol": "LF",
+    "edits": [
+      [
+        40,
+        1,
+        [
+          "    local x = Achiever:visible(tonumber(id))\n"
+        ]
+      ],
+      [
+        42,
+        1,
+        [
+          "        -- Missing and hidden IDs are deliberately silent.\n"
+        ]
+      ],
+      [
+        58,
+        0,
+        [
+          "\tframe.state = nil\n"
+        ]
+      ],
+      [
+        86,
+        1,
+        [
+          "\t-- Passive alerts must never consume a world click.\n",
+          "\tself:EnableMouse(false);\n"
+        ]
+      ],
+      [
+        109,
+        0,
+        [
+          "    if not Achiever:visible(achievementID) then return end\n",
+          "\tlocal frame = AchievementAlertFrame_GetAlertFrame();\n",
+          "\tif not frame then return end\n"
+        ]
+      ],
+      [
+        110,
+        1,
+        []
+      ],
+      [
+        112,
+        4,
+        [
+          "\n"
+        ]
+      ],
+      [
+        127,
+        0,
+        [
+          "\t_G[frame:GetName() .. \"IconTexture\"]:SetTexture(nil)\n"
+        ]
+      ],
+      [
+        130,
+        1,
+        []
+      ],
+      [
+        141,
+        3,
+        [
+          "\n"
+        ]
+      ],
+      [
+        173,
+        19,
+        []
+      ],
+      [
+        197,
+        0,
+        [
+          "\tlocal this = self\n"
+        ]
+      ]
+    ]
+  },
+  "myAlertFrames.xml": {
+    "eol": "CRLF",
+    "edits": [
+      [
+        3,
+        1,
+        []
+      ],
+      [
+        5,
+        6,
+        []
+      ],
+      [
+        12,
+        1,
+        [
+          "<Button name=\"AchievementAlertFrameTemplate\" parent=\"UIParent\" hidden=\"true\" frameStrata=\"DIALOG\" virtual=\"true\" enableMouse=\"false\">\n"
+        ]
+      ],
+      [
+        221,
+        3,
+        []
+      ]
+    ]
+  },
+  "myHybridScrollFrame.lua": {
+    "eol": "LF",
+    "edits": [
+      [
+        69,
+        1,
+        [
+          "\t\tif ( not IsMouseButtonDown or not IsMouseButtonDown(\"LeftButton\") ) then\n"
+        ]
+      ],
+      [
+        71,
+        1,
+        [
+          "\t\telseif ( MouseIsOver(self) ) then\n"
+        ]
+      ],
+      [
+        213,
+        0,
+        [
+          "\tif not buttonHeight or buttonHeight < 1 then return end\n"
+        ]
+      ]
+    ]
+  },
+  "myUIDropDownMenu.lua": {
+    "eol": "CRLF",
+    "edits": [
+      [
+        62,
+        1,
+        [
+          "\t\tdropDownList = _G[\"myDropDownList\"..i];\n"
+        ]
+      ],
+      [
+        67,
+        1,
+        [
+          "\t\t\t\tbutton = _G[\"myDropDownList\"..i..\"Button\"..j];\n"
+        ]
+      ],
+      [
+        235,
+        1,
+        [
+          "\t\tlocal newList = CreateFrame(\"Button\", \"myDropDownList\"..MYUIDROPDOWNMENU_MAXLEVELS, nil, \"myUIDropDownListTemplate\");\n"
+        ]
+      ],
+      [
+        243,
+        1,
+        [
+          "\t\t\tlocal newButton = CreateFrame(\"Button\", \"myDropDownList\"..MYUIDROPDOWNMENU_MAXLEVELS..\"Button\"..i, newList, \"myUIDropDownMenuButtonTemplate\");\n"
+        ]
+      ],
+      [
+        251,
+        1,
+        [
+          "\t\t\tlocal newButton = CreateFrame(\"Button\", \"myDropDownList\"..i..\"Button\"..MYUIDROPDOWNMENU_MAXBUTTONS, _G[\"myDropDownList\"..i], \"myUIDropDownMenuButtonTemplate\");\n"
+        ]
+      ],
+      [
+        268,
+        1,
+        [
+          "\tlocal listFrame = _G[\"myDropDownList\"..level];\n"
+        ]
+      ],
+      [
+        280,
+        1,
+        [
+          "\tlistFrame = listFrame or _G[\"myDropDownList\"..level];\n"
+        ]
+      ],
+      [
+        441,
+        2,
+        [
+          "\t\tif ( frame.selectedName ) then\n",
+          "\t\t\tif ( button:GetText() == frame.selectedName ) then\n"
+        ]
+      ],
+      [
+        445,
+        2,
+        [
+          "\t\telseif ( frame.selectedID ) then\n",
+          "\t\t\tif ( button:GetID() == frame.selectedID ) then\n"
+        ]
+      ],
+      [
+        449,
+        2,
+        [
+          "\t\telseif ( frame.selectedValue ) then\n",
+          "\t\t\tif ( button.value == frame.selectedValue ) then\n"
+        ]
+      ],
+      [
+        475,
+        1,
+        [
+          "\t\t_G[\"myDropDownList\"..level..\"Button\"..index..\"ColorSwatch\"..\"NormalTexture\"]:SetVertexColor(info.r, info.g, info.b);\n"
+        ]
+      ],
+      [
+        499,
+        1,
+        [
+          "-- \t\tbutton = _G[\"myDropDownList\"..dropdownLevel..\"Button\"..i];\n"
+        ]
+      ],
+      [
+        502,
+        2,
+        [
+          "-- \t\tif ( frame.selectedName ) then\n",
+          "-- \t\t\tif ( button:GetText() == frame.selectedName ) then\n"
+        ]
+      ],
+      [
+        506,
+        2,
+        [
+          "-- \t\telseif ( frame.selectedID ) then\n",
+          "-- \t\t\tif ( button:GetID() == frame.selectedID ) then\n"
+        ]
+      ],
+      [
+        510,
+        2,
+        [
+          "-- \t\telseif ( frame.selectedValue ) then\n",
+          "-- \t\t\tif ( button.value == frame.selectedValue ) then\n"
+        ]
+      ],
+      [
+        517,
+        1,
+        [
+          "-- \t\tcheckImage = _G[\"myDropDownList\"..dropdownLevel..\"Button\"..i..\"Check\"];\n"
+        ]
+      ],
+      [
+        551,
+        1,
+        [
+          "-- \t\tbutton = _G[\"myDropDownList\"..dropdownLevel..\"Button\"..i];\n"
+        ]
+      ],
+      [
+        554,
+        1,
+        [
+          "-- \t_G[\"myDropDownList\"..dropdownLevel]:SetWidth(maxWidth+25);\n"
+        ]
+      ],
+      [
+        579,
+        1,
+        [
+          "-- function frame.selectedName\n"
+        ]
+      ],
+      [
+        583,
+        1,
+        [
+          "-- function frame.selectedID\n"
+        ]
+      ],
+      [
+        590,
+        1,
+        [
+          "-- \t\t\tbutton = _G[\"myDropDownList\"..MYUIDROPDOWNMENU_MENU_LEVEL..\"Button\"..i];\n"
+        ]
+      ],
+      [
+        592,
+        2,
+        [
+          "-- \t\t\tif ( frame.selectedName ) then\n",
+          "-- \t\t\t\tif ( button:GetText() == frame.selectedName ) then\n"
+        ]
+      ],
+      [
+        596,
+        2,
+        [
+          "-- \t\t\telseif ( frame.selectedValue ) then\n",
+          "-- \t\t\t\tif ( button.value == frame.selectedValue ) then\n"
+        ]
+      ],
+      [
+        605,
+        1,
+        [
+          "-- function frame.selectedValue\n"
+        ]
+      ],
+      [
+        650,
+        1,
+        [
+          "-- \tlocal listFrame = _G[\"myDropDownList\"..level];\n"
+        ]
+      ],
+      [
+        667,
+        2,
+        [
+          "\tlocal listFrame = _G[\"myDropDownList\"..level];\n",
+          "\tlocal listFrameName = \"myDropDownList\"..level;\n"
+        ]
+      ],
+      [
+        780,
+        1,
+        [
+          "\t\t\tif ( string.match(button:GetParent():GetName() or \"\", \"^myDropDownList%d+$\") ) then\n"
+        ]
+      ],
+      [
+        871,
+        1,
+        [
+          "\t\t\tlistFrame.parentLevel = tonumber(strmatch(anchorFrame:GetName(), \"myDropDownList(%d+)\"));\n"
+        ]
+      ],
+      [
+        883,
+        1,
+        [
+          "\t\t_G[\"myDropDownList\"..i]:Hide();\n"
+        ]
+      ],
+      [
+        941,
+        1,
+        [
+          "-- \t\tbutton = _G[\"myDropDownList\"..MYUIDROPDOWNMENU_MENU_LEVEL..\"Button\"..i];\n"
+        ]
+      ],
+      [
+        944,
+        1,
+        [
+          "-- \t\tcheckImage = _G[\"myDropDownList\"..MYUIDROPDOWNMENU_MENU_LEVEL..\"Button\"..i..\"Check\"];\n"
+        ]
+      ],
+      [
+        989,
+        1,
+        [
+          "\tmyCloseDropDownMenus();\n"
+        ]
+      ],
+      [
+        998,
+        1,
+        [
+          "-- \t_G[\"myDropDownList\"..level..\"Button\"..id]:Disable();\n"
+        ]
+      ],
+      [
+        1002,
+        1,
+        [
+          "-- \t_G[\"myDropDownList\"..level..\"Button\"..id]:Enable();\n"
+        ]
+      ],
+      [
+        1006,
+        1,
+        [
+          "-- \tlocal button = _G[\"myDropDownList\"..level..\"Button\"..id];\n"
+        ]
+      ],
+      [
+        1040,
+        1,
+        [
+          "-- \tlocal button = _G[\"myDropDownList1Button\"..id];\n"
+        ]
+      ],
+      [
+        1042,
+        1,
+        [
+          "-- \t\treturn _G[\"myDropDownList1Button\"..id].value;\n"
+        ]
+      ]
+    ]
+  },
+  "myUIDropDownMenu.xml": {
+    "eol": "CRLF",
+    "edits": [
+      [
+        11,
+        1,
+        [
+          "\t\t\t\tlocal fontName, fontHeight, fontFlags = _G[\"myDropDownList1Button1NormalText\"]:GetFont();\n"
+        ]
+      ]
+    ]
+  },
+  "myUIDropDownMenuTemplates.xml": {
+    "eol": "CRLF",
+    "edits": [
+      [
+        78,
+        1,
+        [
+          "\t\t\t\t\t\tmyCloseDropDownMenus();\n"
+        ]
+      ],
+      [
+        113,
+        1,
+        [
+          "\t\t\t\t\t\tlocal listFrame = _G[\"myDropDownList\"..level];\n"
+        ]
+      ],
+      [
+        169,
+        1,
+        [
+          "\t\t\t\t\tlocal listFrame = _G[\"myDropDownList\"..level];\n"
+        ]
+      ],
+      [
+        241,
+        8,
+        [
+          "\t\t\t<Button name=\"$parentButton1\" inherits=\"myUIDropDownMenuButtonTemplate\" id=\"1\"/>\n",
+          "\t\t\t<Button name=\"$parentButton2\" inherits=\"myUIDropDownMenuButtonTemplate\" id=\"2\"/>\n",
+          "\t\t\t<Button name=\"$parentButton3\" inherits=\"myUIDropDownMenuButtonTemplate\" id=\"3\"/>\n",
+          "\t\t\t<Button name=\"$parentButton4\" inherits=\"myUIDropDownMenuButtonTemplate\" id=\"4\"/>\n",
+          "\t\t\t<Button name=\"$parentButton5\" inherits=\"myUIDropDownMenuButtonTemplate\" id=\"5\"/>\n",
+          "\t\t\t<Button name=\"$parentButton6\" inherits=\"myUIDropDownMenuButtonTemplate\" id=\"6\"/>\n",
+          "\t\t\t<Button name=\"$parentButton7\" inherits=\"myUIDropDownMenuButtonTemplate\" id=\"7\"/>\n",
+          "\t\t\t<Button name=\"$parentButton8\" inherits=\"myUIDropDownMenuButtonTemplate\" id=\"8\"/>\n"
+        ]
+      ],
+      [
+        261,
+        1,
+        [
+          "\t\t\t\tmyUIDropDownMenu_OnUpdate(this, arg1 or 0);\n"
+        ]
+      ],
+      [
+        275,
+        1,
+        [
+          "\t\t\t\t\tthis.parent = _G[\"myDropDownList\"..(this:GetID() - 1)];\n"
+        ]
+      ]
+    ]
+  },
+  "myUIPanelTemplates.lua": {
+    "eol": "CRLF",
+    "edits": [
+      [
+        27,
+        1,
+        [
+          "\t\t\t\tmyPanelTemplates_SetDisabledTabState(tab);\n"
+        ]
+      ],
+      [
+        29,
+        1,
+        [
+          "\t\t\t\tmyPanelTemplates_SelectTab(tab);\n"
+        ]
+      ],
+      [
+        31,
+        1,
+        [
+          "\t\t\t\tmyPanelTemplates_DeselectTab(tab);\n"
+        ]
+      ],
+      [
+        123,
+        1,
+        [
+          "function myPanelTemplates_DeselectTab(tab)\n"
+        ]
+      ],
+      [
+        135,
+        1,
+        [
+          "function myPanelTemplates_SelectTab(tab)\n"
+        ]
+      ],
+      [
+        152,
+        1,
+        [
+          "function myPanelTemplates_SetDisabledTabState(tab)\n"
+        ]
+      ]
+    ]
+  },
+  "myUIPanelTemplates.xml": {
+    "eol": "CRLF",
+    "edits": [
+      [
+        96,
+        1,
+        [
+          "\t\t\t\t\tNote: we need to reset our textures just in case we were hidden before a mouse up fired\n"
+        ]
+      ],
+      [
+        314,
+        1,
+        [
+          "\t\t\tNote: The code to disable the ScrollDownButton is pretty hacked, but it works\n"
+        ]
+      ],
+      [
+        1061,
+        1,
+        [
+          "\t\t\t\t\tNote: temp fix to jitter scroll (see task 39261)\n"
+        ]
+      ]
+    ]
+  }
+}

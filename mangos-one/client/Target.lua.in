@@ -1,0 +1,2 @@
+-- MaNGOS ONE / 8606. Only the server's empty-sender addon whisper is eligible.
+Achiever.target = { mode = "token", operator = @OPERATOR@, realm = @REALM@, origin = "CHAT_MSG_ADDON", trace = false }
